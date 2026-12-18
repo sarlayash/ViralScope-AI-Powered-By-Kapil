@@ -6,7 +6,18 @@ const origin='https://gleeful-sundae-56892a.netlify.app'
 const digest=s=>createHash('sha256').update(s).digest()
 const counts=[]
 const str=(s,n=4000)=>typeof s==='string'&&s.length<=n
-const fields=(o,keys)=>o&&keys.every(k=>str(o[k]))
+const filled=s=>str(s)&&!!s.trim()
+const fields=(o,keys)=>o&&keys.every(k=>filled(o[k]))
+function recognizedImage(image){
+  if(!str(image,4000050))return false
+  const match=/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(image)
+  if(!match)return false
+  const bytes=Buffer.from(match[2],'base64')
+  if(bytes.length<16||bytes.length>3000000)return false
+  if(match[1]==='png')return bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a'
+  if(match[1]==='jpeg')return bytes.subarray(0,3).toString('hex')==='ffd8ff'
+  return bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP'
+}
 export const config={path:'/api/review',rateLimit:{action:'rate_limit',aggregateBy:'ip',windowSize:60,windowLimit:20}}
 export default async function review(req){
   const headers=new Headers({'Cache-Control':'private, no-store','Vary':'Origin','X-Content-Type-Options':'nosniff'})
@@ -23,8 +34,8 @@ export default async function review(req){
   if(!timingSafeEqual(digest(req.headers.get('x-viralscope-access')||''),digest('Bearer '+access)))return fail(401,'Check your ViralScope access code.')
   if(!/^application\/json(?:;|$)/i.test(req.headers.get('content-type')||''))return fail(415,'Expected JSON')
   try{
-    const {x,image}=await req.json()||{}
-    if(!x||!str(x.text,15000)||(!x.text.trim()&&!image))return fail(400,'Provide the creative or image.')
+    const {x,image}=await req.json().catch(()=>null)||{}
+    if(!x||!str(x.text,15000)||(!/[\p{L}\p{N}]/u.test(x.text)&&!image))return fail(400,'Provide the creative or image.')
     const data={text:x.text,source:['Idea','Script','Prompt','Draft'].includes(x.source)?x.source:'Draft',kind:x.kind==='Creative'?'Creative':'Text post'}
     for(const k of ['platform','format','language','objective','intent','audience']){
       if(!str(x[k],170)||!x[k].trim())return fail(400,'Complete the test settings.')
@@ -32,7 +43,7 @@ export default async function review(req){
     }
     const content=[{type:'text',text:JSON.stringify(data)}]
     if(image){
-      if(!str(image,4000050)||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(image))return fail(400,'Use a PNG, JPEG or WebP up to 3 MB.')
+      if(!recognizedImage(image))return fail(400,'Use a PNG, JPEG or WebP up to 3 MB.')
       content.push({type:'image_url',image_url:{url:image,detail:'low'}})
     }
     const now=Date.now()
@@ -44,9 +55,9 @@ export default async function review(req){
     const response=await upstream.json()
     const {angles,metrics,hooks,gaps,edit,personas,recommendations,limitations,transcription}=JSON.parse(response.choices[0].message.content)
     if(!Array.isArray(metrics)||metrics.length!==10||!metrics.every(v=>Number.isFinite(v.score)&&v.score>=0&&v.score<=100&&fields(v,['evidence','reason','fix']))||
-      !Array.isArray(hooks)||hooks.length!==5||!hooks.every(v=>str(v))||!Array.isArray(gaps)||!gaps.every(v=>fields(v,['evidence','risk','fix']))||
+      !Array.isArray(hooks)||hooks.length!==5||!hooks.every(filled)||new Set(hooks.map(h=>h.trim().toLowerCase())).size!==5||!Array.isArray(gaps)||!gaps.every(v=>fields(v,['evidence','risk','fix']))||
       !Array.isArray(personas)||personas.length!==3||!personas.every(v=>fields(v,['role','reaction']))||!Array.isArray(recommendations)||!recommendations.every(v=>str(v))||
-      !str(edit,15000)||!str(transcription,15000)||!str(limitations))throw Error()
+      !str(edit,15000)||!edit.trim()||!str(transcription,15000)||!filled(limitations))throw Error()
     const ideas=Array.isArray(angles)&&angles.length===3&&angles.every(a=>fields(a,['name','hook','body']))?angles:undefined
     return Response.json({angles:ideas,metrics,hooks,gaps,edit,personas,recommendations,limitations,transcription,model:response.model},{headers})
   }catch{return fail(502,'Incomplete or timed-out evaluation. No AI score was saved.')}

@@ -8,14 +8,133 @@ const $=s=>document.querySelector(s),esc=s=>String(s??'').replaceAll('&','&amp;'
 const paths=['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','M2 12h5l3-9 4 18 3-9h5','M4 4h16v13H9l-5 4z M8 9h8 M8 12h5','M4 20l12-12 3 3L7 23z M6 2v6 M3 5h6 M18 1v4 M16 3h4','M3 6h6l6 12h6 M18 15l3 3-3 3 M3 18h5l2-4 M14 9l2-3h5 M18 3l3 3-3 3','M3 19h18 M6 15v-5 M12 15V4 M18 15V8','M3 11a9 9 0 1 1 2 7 M3 4v7h6 M12 7v5l4 2','M3 6h5m4 0h9 M3 17h11m4 0h3 M8 3h4v6H8z M14 14h4v6h-4z','M12 5v14 M5 12h14','M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5','M7 12h11m-5-5 5 5-5 5']
 const icon=i=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[i]+'"/></svg>',btn=(t,a,c='',i)=>'<button type=button class="'+c+'" onclick="'+a+'">'+(i==null?'':icon(i))+t+'</button>',tag=(t,w=false)=>'<span class="tag '+(w?'warn':'')+'">'+esc(t)+'</span>',card=t=>'<section class=card>'+t+'</section>',row=(a,b)=>'<div class=row>'+a+b+'</div>',para=t=>'<p>'+esc(t)+'</p>',copy=t=>'<p class=copy>'+esc(t)+'</p>'
 
-const pages=['Dashboard','Crash test','Interpretation gaps','Edit workspace','Blind retest','Regression tests','Test history','Settings'],names=['Scroll-stopping power','Hook strength','Audience relevance','Emotional connection','Content clarity','Retention potential','Shareability','Originality','Platform suitability','Call to action'],base=[12,15,12,8,12,10,8,8,8,7]
-let db=JSON.parse(localStorage.getItem('viralscope-kapil-v2')||'{"items":[],"weights":null}'),ai=/^https:\/\/[a-z0-9-]+\.netlify\.app$/.test(window.viralService||''),page=0,tab=0,r,pair,media=null
-db.weights??=base
-function save(){try{localStorage.setItem('viralscope-kapil-v2',JSON.stringify(db))}catch{alert('Storage full. Export your report before leaving.')}}
+const pages=['Dashboard','Crash test','Interpretation gaps','Edit workspace','Blind retest','Regression tests','Test history','Settings','Samples & tests'],names=['Scroll-stopping power','Hook strength','Audience relevance','Emotional connection','Content clarity','Retention potential','Shareability','Originality','Platform suitability','Call to action'],base=[12,15,12,8,12,10,8,8,8,7]
+const storageKey='viralscope-kapil-v2'
+let storageWarning='',readOnlyHistory=false
+function weightsValid(w){return Array.isArray(w)&&w.length===10&&w.every(n=>Number.isInteger(n)&&n>=0&&n<=100)&&w.reduce((a,b)=>a+b,0)===100}
+function restore(){
+ const empty={items:[],weights:base}
+ try{
+  const raw=localStorage.getItem(storageKey)
+  if(raw===null)return empty
+  const data=JSON.parse(raw)
+  if(!Array.isArray(data.items))throw Error()
+  const items=data.items.filter(v=>v&&v.input&&typeof v.input.text==='string'&&typeof v.input.title==='string'&&weightsValid(v.weights)&&Array.isArray(v.metrics)&&v.metrics.length===10&&v.metrics.every(m=>Number.isFinite(m?.score))&&Number.isFinite(v.score)&&typeof v.rubric==='string'&&v.weaknesses?.length===3&&[v.gaps,v.hooks,v.personas,v.recommendations].every(Array.isArray))
+  if(items.length!==data.items.length){readOnlyHistory=true;storageWarning='Some saved reports are unreadable. History is in session-only mode to preserve the original records.'}
+  return {items,weights:weightsValid(data.weights)?data.weights:base}
+ }catch{readOnlyHistory=true;storageWarning='Browser storage is unavailable or damaged. This session will not overwrite your history. Export new reports before leaving.';return empty}
+}
+function save(){
+ if(readOnlyHistory)return false
+ try{localStorage.setItem(storageKey,JSON.stringify(db));storageWarning='';return true}
+ catch{storageWarning='This change was not saved. Free browser storage or export the report before leaving.';return false}
+}
+function validateText(t){
+ if(t.length>15000)return 'Use 15,000 characters or fewer.'
+ if(!words(t).length)return 'Enter at least one word or number. Symbols alone cannot be assessed.'
+ return ''
+}
+function localReview(x){
+ const y=local(x)
+ if(x.format==='Video'||x.source==='Script'){
+  const cues=x.text.split(/\n/).filter(l=>/\d+:\d\d/.test(l))
+  if(cues.length){
+   let prev=-1
+   for(let i=0;i<cues.length;i++){
+    let l=cues[i],m=l.match(/(\d+):(\d\d)/),seconds=Number(m[1])*60+Number(m[2])
+    const msg=+m[2]>=60?'Seconds must be between 00 and 59.':seconds<=prev?'Timestamp repeats or goes backwards. Check the order.':words(l).length>27?'Dense cue. Split it into shorter sentences and check reading time.':i===0?'Lead with the problem or action before any greeting.':i===cues.length-1?'Leave enough time to read the closing action.':'Check that this cue adds a new point.'
+    y.recommendations.push(m[0]+' · '+msg);prev=seconds
+   }
+  }else y.recommendations.push('No timestamps supplied. Review the script line by line.')
+ }
+ return y
+}
+let fileNumber=0,reading=false,previewUrl
+function releaseFile(){
+ fileNumber++;reading=false;media=null
+ if(previewUrl)URL.revokeObjectURL(previewUrl)
+ previewUrl=null
+}
+async function handleFile(e){
+ releaseFile()
+ const number=fileNumber,file=e.files[0],v=$('#preview'),form=e.form
+ v.innerHTML='';$('#msg').textContent=''
+ if(!file)return
+ try{
+  if(/\.(txt|md)$/i.test(file.name)){
+   if(file.size>60000)throw Error('Use a smaller text file.')
+   reading=true
+   const t=await file.text()
+   if(number!==fileNumber||!e.isConnected)return
+   if(validateText(t))throw Error(validateText(t))
+   form.elements.text.value=t;return
+  }
+  const video=file.type.startsWith('video/')
+  if(!video&&(!/^image\/(png|jpeg|webp)$/.test(file.type)||file.size>3000000))throw Error('Use a PNG, JPEG or WebP image up to 3 MB.')
+  const el=document.createElement(video?'video':'img')
+  previewUrl=URL.createObjectURL(file)
+  el.controls=true;el.alt='Attached creative';v.append(el);media={file,video};reading=true
+  await new Promise((resolve,reject)=>{el[video?'onloadedmetadata':'onload']=resolve;el.onerror=()=>reject(Error('Preview failed. Choose a readable image or video.'));el.src=previewUrl})
+  if(number!==fileNumber)return
+  media.info=video?el.videoWidth+' × '+el.videoHeight+' · '+Math.round(el.duration)+'s':el.naturalWidth+' × '+el.naturalHeight
+  v.append(document.createTextNode(' '+media.info))
+ }catch(err){if(number===fileNumber){releaseFile();v.innerHTML='';e.value='';$('#msg').textContent=err.message}}
+ finally{if(number===fileNumber)reading=false}
+}
+function forgetPair(){
+ pair=null
+ const result=$('#result')
+ if(result)result.replaceChildren()
+}
+
+
+let db=restore(),ai=location.origin===window.viralService,page=0,tab=0,r,pair,media=null
+// Fictional, editable cases. Previewing a case never saves a report or calls an API.
+const cases=[
+ ['Launch a product','LinkedIn','Text post','Text post','Draft','Creators and educators','Invite creators to try a pre-production check','Discuss',
+ 'We are excited to launch ViralScope AI!\nIt checks content before you publish.',
+ 'What if students take your headline literally?\n“Learn DSA without coding” could suggest that practice is optional. Try “Understand the logic before you code.”\nViralScope AI helps you check the wording before recording. Which headline would you test first? Reply with yours.',
+ 'A vague announcement gives readers no action. Compare the call to action and check whether the longer lead loses attention.'],
+ ['Study smarter','YouTube','Creative','Short','Script','Students preparing for exams','Test recall after reading one page','Educate',
+ '00:00 Welcome back to my channel!\n00:08 Today I will share three ways to study smarter.\n00:17 Read your notes again.',
+ '00:00 Close your book. Can you explain what you just read?\n00:04 Try explaining one idea in 30 seconds.\n00:09 Check the page. What did you miss?\n00:12 Save this for your next revision session.',
+ 'Find the slow greeting and the promise of three tips. Check whether the new opening gives students a task.'],
+ ['The café brief','Instagram','Creative','Carousel','Prompt','First-time home baristas','Show a simple comparison of two grind sizes','Educate',
+ 'Make a viral post about coffee. Make it amazing.',
+ 'Create a three-slide carousel for first-time home baristas. Headline: Why does the same coffee taste different? First frame: two bowls of ground coffee in daylight. Then show a close-up comparison of coarse and fine grounds. Use a real example of how to adjust a grinder. Close with “Save this guide for your next brew.”',
+ 'Look for a vague promise, missing audience and missing visual direction. The rewrite names the subject, sequence and output.'],
+ ['Neighbourhood book swap','Facebook','Text post','Text post','Idea','Families in a local reading group','Choose a book to bring to a swap','Discuss',
+ 'A post about a book swap.',
+ 'Ask families in our reading group: which book would you give a second life? Show one example, then invite a reply with the title and the age group it suits. Post a checklist of what to bring.',
+ 'Check whether a broad topic becomes an invitation with a specific next step.'],
+ ['The absolute claim','X / Twitter','Text post','Thread','Draft','New software developers','Encourage developers to review code in small changes','Discuss',
+ 'Small commits always prevent bugs.\nEveryone should use them.',
+ 'What makes a code change easier to review?\nFor example, try separating a rename from a logic change. A smaller change can still contain bugs.\nReply with one review habit that helps you.',
+ 'Inspect Interpretation gaps for “always”. Removing the absolute claim can reduce the hook score even when it makes the wording more accurate.'],
+ ['When the original wins','LinkedIn','Text post','Text post','Draft','Students learning algorithms for coding interviews','Teach algorithm logic before coding','Educate',
+ 'Can you explain binary search before you code?\nStruggling to remember algorithms for interviews? Try this example. Draw a sorted list and rule out half after each comparison.\nSave this for your next practice session.',
+ 'Learn algorithms.',
+ 'Negative control. The shorter candidate loses its example and closing action. The original should win the local retest.']
+].map(([title,platform,kind,format,source,audience,intent,objective,text,revision,lesson])=>({input:{title,platform,kind,format,source,audience,intent,objective,text,language:'English'},revision,lesson}))
+function library(){
+ return '<h1>Samples & test cases</h1>'+para('Compare an opening idea with a worked alternative. Each example uses local checks and the default weights. Previewing a case leaves your history unchanged.')+
+ '<div class=examples>'+cases.map(({input:x,revision,lesson},i)=>card(row(tag(x.platform),'<span class=mode>'+esc(x.format)+' · '+esc(x.source)+'</span>')+'<h2>'+esc(x.title)+'</h2>'+copy(x.text)+'<details><summary>View reference edit</summary>'+copy(revision)+'</details><div class=expect><strong>What to check</strong>'+para(lesson)+'</div><div class=inline>'+btn('Review sample','studyCase('+i+')','primary')+btn('Try comparison','studyCase('+i+',true)','link')+'</div>')).join('')+'</div>'
+}
+function studyCase(i,compare=false){
+ const x={...cases[i].input}
+ r={...report(x,localReview(x),base,'Local rules'),sample:true,caseId:i}
+ render(compare?4:0)
+}
+function caseNote(){
+ const c=cases[r.caseId]
+ return c?card(row('<h2>Reference case · '+esc(c.input.title)+'</h2>',btn('All samples','render(8)','link'))+para(c.lesson)+(page===0?btn('Compare reference edit →','render(4)','link'):para('You can change the supplied candidate before testing. Reveal & compare saves a copy in your test history.'))):''
+}
+
+
 const demo={title:'DSA course launch',platform:'LinkedIn',format:'Post',language:'English',audience:'Students learning algorithms for coding interviews',objective:'Educate',intent:'Teach algorithm logic before coding',text:'Learn DSA Without Coding.\n\nStruggling to remember algorithms for interviews? Start with the decisions behind each algorithm.\n\nFor example, draw a sorted list and cross out half of it after each comparison. That’s the idea behind binary search.'}
 const words=t=>t.toLowerCase().match(/[\p{L}\p{N}]+/gu)||[]
 function local(x){
-let t=x.text.trim(),h=t.split('\n')[0],w=words(t),n=w.length,k=words(h).length,l=t.split(/\n+/).length,has=re=>re.test(t),q=/[?0-9]/.test(h),risk=/\b(without|never|guarantee\w*|always|everyone|instant\w*|100%)\b/i.exec(t),ac=t.match(/\b[A-Z]{2,}\b/g)||[],match=s=>[...new Set(words(s).filter(v=>v.length>3&&w.includes(v)))],a=match(x.audience),m=match(x.intent),emotion=has(/struggl|worr|fear|tired|frustrat|love|excited|stuck|confus|afraid|proud/i),example=has(/example|step |first,|try |here.s how|\d\./i),end=t.split('\n').at(-1),cta=/\b(save|share|comment|reply|join|follow|download|visit|buy|register|subscribe|try|tell|book|sign up|send|click)\b/i.test(end),short=k<=12,limit=x.format==='Poster'?45:x.platform.startsWith('X')?48:x.platform==='LinkedIn'?250:130,unique=new Set(w).size/n,goal={Educate:/try|save|practi[cs]e/i,Discuss:/comment|reply|tell|\?/i,Convert:/register|book|buy|sign up|join|visit|download/i,Awareness:/follow|share/i}[x.objective].test(end)
+let t=x.text.trim(),h=t.split('\n')[0],w=words(t),n=w.length,k=words(h).length,l=t.split(/\n+/).length,has=re=>re.test(t),q=/[?0-9]/.test(h),risk=/\b(without|never|guarantee\w*|always|everyone|instant\w*|100%)\b/i.exec(t),ac=t.match(/\b[A-Z]{2,}\b/g)||[],match=s=>[...new Set(words(s).filter(v=>v.length>3&&w.includes(v)))],a=match(x.audience),m=match(x.intent),emotion=has(/struggl|worr|fear|tired|frustrat|love|excited|stuck|confus|afraid|proud/i),example=has(/example|step |first,|try |here.s how|\d\./i),end=t.split('\n').at(-1),cta=/\b(save|share|comment|reply|join|follow|download|visit|buy|register|subscribe|try|tell|book|sign up|send|click)\b/i.test(end),short=k<=12,limit=x.format==='Poster'?45:x.platform.startsWith('X')?48:x.platform==='LinkedIn'?250:130,unique=new Set(w).size/Math.max(n,1),goal={Educate:/try|save|practi[cs]e/i,Discuss:/comment|reply|tell|\?/i,Convert:/register|book|buy|sign up|join|visit|download/i,Awareness:/follow|share/i}[x.objective].test(end)
 let subject=x.intent.split(/\s+/).slice(0,10).join(' '),focus=x.audience.split(/\s+/).slice(0,6).join(' '),dsa=/\bDSA\b/i.test(t)&&/without coding/i.test(h)
 let hooks=dsa?['Understand data structures and algorithms before you code.','Can you explain binary search without typing a line of code?','Before you write the loop, draw the search.','What makes it safe to discard half a sorted list?','Memorized the code? Try explaining the decision.']:['What would change if you could '+subject.replace(/^[A-Z]/,s=>s.toLowerCase())+'?','A practical guide for '+focus+' — '+subject,'Before you start, consider this — '+subject,'What do '+focus+' need to know about '+subject+'?','One idea to try today — '+subject]
 let action={Educate:'Save this for your next practice session.',Discuss:'Which part would you change? Tell me in the comments.',Convert:'Visit the registration page for details.',Awareness:'Share this with someone who needs it.'}[x.objective]
@@ -66,13 +185,13 @@ function scorePane(){
 }
 function render(p=page,t=0){
  const eventFromTab=document.activeElement?.parentElement?.classList.contains('tabs')&&p===0;const wasNav=document.body.classList.contains('navopen')
- if(wasNav)drawer(false)
+ pair=null;if(wasNav)drawer(false)
  page=p;tab=t;let x=r.input
- $('nav').innerHTML=pages.map((s,i)=>(i===0?'<small>Workspace</small>':i===1?'<small>Test engines</small>':i===6?'<small>Library</small>':'')+btn(s,'render('+i+')',p===i?'active':'',i)).join('')+toolsMenu
+ $('nav').innerHTML=pages.map((s,i)=>(i===0?'<small>Workspace</small>':i===1?'<small>Test engines</small>':i===6?'<small>Library</small>':'')+btn(s,'render('+i+')',p===i?'active':'',i===8?15:i)).join('')+toolsMenu
  $('nav .active').setAttribute('aria-current','page')
  $('#crumb').innerHTML='<button class=menu aria-label="Open menu" aria-expanded=false onclick="drawer(true)">'+icon(11)+'</button><span>Workspace　 / </span><b>'+pages[p]+'</b><strong class=compact><img src="./logo.svg" width=28 height=28 alt="">ViralScope AI</strong>'
  $('#status').innerHTML='<span class=live>'+ (ai?'Private workspace':'Local mode')+'</span>'+(ai?'<a href="https://sarlayash.github.io/ViralScope-AI-Powered-By-Kapil/">Public site ↗</a>':'<a href="'+external+'" target="_blank" rel="noopener noreferrer">Private AI ↗</a>')
- let hero=homeBanner()+(r.sample&&t===0?'<form id=quick class=card><h2>What would you like to make?</h2>'+radioGroup('kind',['Creative','Text post'],'Creative')+'<fieldset><legend>Choose a platform</legend>'+radioGroup('platform',channels,'LinkedIn')+'</fieldset>'+'<div class=inline><label>Format<select name=quickFormat></select></label>'+btn('Start with this plan →','quickStart()','primary')+'</div>'+'</form>':'')
+ let hero=homeBanner()+(r.sample&&r.caseId==null&&t===0?'<form id=quick class=card><h2>What would you like to make?</h2>'+radioGroup('kind',['Creative','Text post'],'Creative')+'<fieldset><legend>Choose a platform</legend>'+radioGroup('platform',channels,'LinkedIn')+'</fieldset>'+'<div class=inline><label>Format<select name=quickFormat></select></label>'+btn('Start with this plan →','quickStart()','primary')+'</div>'+'</form>':'')
  let blocks=['Overview','Creative','Audience','Hooks','Tips'];if(r.plan)blocks=['Plan','Scores','Input','Audience','Hooks','Tips']
  let issues=r.weaknesses.map((v,i)=>'<div class=issue><b>0'+(i+1)+'</b><div><strong>'+esc(v.name)+'</strong>'+para(v.fix)+'</div></div>').join('')
  let body=[()=>'<div class=overview><div>'+card(scorePane())+card(row('<h2>'+icon(2)+'Interpretation gaps</h2>',tag(r.gaps.length+' flagged',r.gaps.length>0))+para(r.gaps[0]?.risk||'No likely misunderstandings flagged.')+btn('Inspect findings →','render(2)','link'))+'</div><div>'+card(row('<h2>'+icon(1)+'Score breakdown</h2>',tag('10 criteria'))+metrics())+card(row('<h2>Priority fixes</h2>',tag('Top 3',true))+issues+btn('Open edit workspace →','render(3)','link'))+'</div></div>',
@@ -81,20 +200,21 @@ function render(p=page,t=0){
 ()=>card('<h2>Five alternative hooks</h2>'+para('Check each promise against your content.')+r.hooks.map((h,i)=>row(copy(h),btn('Use hook','useHook('+i+')','link'))+'<hr>').join('')),
 ()=>card('<h2>Creative recommendations</h2>'+r.recommendations.map(copy).join('')+para(r.limitations))]
 let top=row('<div><h1>'+esc(pages[p])+'</h1><div class=meta>'+esc(x.title)+' · '+esc(x.platform)+'</div></div>',btn('New test','openTest()','primary',8))
-let out=p===0?hero+row('<div><div class=titles><h2>'+esc(x.title)+'</h2>'+(r.sample?tag('Sample report'):'')+'</div><div class=meta><span>'+esc(x.platform)+'</span><span>'+esc(x.format)+'</span><span>'+esc(x.objective)+'</span></div></div>','<button type=button class=export onclick="download()" aria-label="Export JSON report">'+icon(9)+'<span>Export report</span></button>'):top
+let out=p===0?hero+row('<div><div class=titles><h2>'+esc(x.title)+'</h2>'+(r.sample?tag('Sample report'):'')+'</div><div class=meta><span>'+esc(x.platform)+'</span><span>'+esc(x.format)+'</span><span>'+esc(x.objective)+'</span></div></div>','<button type=button class=export onclick="download()" aria-label="Export report as JSON">'+icon(9)+'<span>Export report</span></button>'):top
 if(r.plan)body.unshift(planCard);if(p===0&&r.plan)out=out.slice(hero.length);if(p===0&&r.plan)out=row(btn('Plan another post','openTest()','link',8),btn('Watch teaser','watch()','link'))+out;if(p===0)out+='<div class=tabs>'+blocks.map((b,i)=>btn(b,'render(0,'+i+')',t===i?'active':'')).join('')+'</div>'+body[t]()
+if(p===8)out=library();if((p===0||p===4)&&r.caseId!=null)out=caseNote()+out;
 if(p===1)out+=para('Select any criterion to inspect its evidence, reasoning and proposed edit.')+card(row('<h2>Weighted assessment</h2>',tag(r.score+' / 100'))+metrics()+btn('Export report','download()','link',9))
 if(p===2)out+=para('Intended message · '+x.intent)+(r.gaps.map(v=>card(tag('Possible misreading',true)+copy(v.evidence)+'<h2>'+esc(v.risk)+'</h2>'+para(v.fix))).join('')||card('No gaps flagged. Human comprehension remains unverified.'))+btn('Review edits','render(3)','primary')
-if(p===3||p===4)out+=para('Compare text versions under the same intent, evaluator and weights. Files are excluded from the retest.')+'<div class=grid>'+card('<h2>Original</h2>'+copy(x.text)+issues)+card('<h2>Candidate revision</h2>'+para('Edit the proposed copy before testing. Verify all claims.')+'<textarea style="height:260px" id=revision>'+esc(p===3?r.edit:x.text)+'</textarea>'+(r.mode==='OpenAI'?'<label>ViralScope access code for two AI requests<input id=pairCode autocomplete=off type=password></label>':'')+btn('Run blind retest','retest()','primary',4)+btn('Use suggested edit','suggest()','link'))+'</div><div id=result></div>'
+if(p===3||p===4)out+=para('Compare text versions under the same intent, evaluator and weights. Files are excluded from the retest.')+'<div class=grid>'+card('<h2>Original</h2>'+copy(x.text)+issues)+card('<h2>Candidate revision</h2>'+para('Edit the proposed copy before testing. Verify all claims.')+'<textarea style="height:260px" id=revision aria-label="Candidate revision" maxlength=15000 oninput="forgetPair()">'+esc(p===3?r.edit:(cases[r.caseId]?.revision||x.text))+'</textarea>'+(r.mode==='OpenAI'?'<label>ViralScope access code for two AI requests<input id=pairCode autocomplete=off type=password></label>':'')+btn('Run blind retest','retest()','primary',4)+btn('Use suggested edit','suggest()','link'))+'</div><div id=result></div>'
 if(p===5)out+=para('Changes are measured in rubric points. Negative values flag potential regressions.')+(r.comparison?comparison():card('Run a paired test to compare two versions.<br><br>'+btn('Start comparison','render(4)','primary')))
-if(p===6)out=row('<h1>Test history</h1>',btn('New test','openTest()','primary',8))+para('Report text and findings are saved in this browser. Uploaded files are excluded.')+(!db.items.length?card('<h2>No saved tests yet</h2>'+para('Run your first crash test to save the report here.')):'')+db.items.map((v,i)=>card(row('<h2>'+esc(v.input.title)+'</h2>',tag(v.score+' / 100'))+para(new Date(v.date).toLocaleString()+' · '+v.mode+' · '+v.input.platform)+btn('Open','selectItem('+i+')')+btn('Delete','removeItem('+i+')','link'))).join('')+btn('View sample','r=sample();render(0)')
+if(p===6)out=row('<h1>Test history</h1>',btn('New test','openTest()','primary',8))+para('Report text and findings are saved in this browser. Uploaded files are excluded.')+(!db.items.length?card('<h2>No saved tests yet</h2>'+para('Run your first crash test to save the report here.')):'')+db.items.map((v,i)=>card(row('<h2>'+esc(v.input.title)+'</h2>',tag(v.score+' / 100'))+para(new Date(v.date).toLocaleString()+' · '+v.mode+' · '+v.input.platform)+btn('Open','selectItem('+i+')')+btn('Delete','removeItem('+i+')','link'))).join('')+btn('View sample','r=sample();render(0)')+btn('Browse all samples','render(8)','link')
 if(p===7)out='<h1>Settings</h1>'+para('Weights apply to new tests. Existing reports keep their original configuration.')+card('<h2>Rubric weights (%)</h2><div class=two>'+names.map((n,i)=>'<label>'+n+'<input class=weight type=number min=0 max=100 value="'+db.weights[i]+'"></label>').join('')+'</div>'+btn('Save weights','weights()','primary')+btn('Reset defaults','db.weights=base;save();render(7)','link'))+card('<h2>Processing & privacy</h2>'+para('Local mode uses English rules. Reports and entered text persist in browser storage without encryption. Delete them in Test history. Use a private device.')+para(ai?'AI mode sends text and attached images through Netlify to OpenAI. No video files are sent. Review provider retention terms before sharing confidential work.':'Cloud AI is offline. Local rules are available.')+btn('Clear history','clearAll()'))
-$('article').innerHTML=out+(p<6?para(r.mode+' · '+r.limitations+' Readiness is an editorial estimate. No engagement forecast.'):'');if($('#quick')){let q=$('#quick');let select=()=>{q.elements.quickFormat.innerHTML=optionsFor(q.elements.platform.value,q.elements.kind.value).map(s=>'<option>'+s+'</option>').join('')};q.onchange=e=>{if(e.target.type==='radio')select()};q.onsubmit=e=>e.preventDefault();select()}if(p===0){let active=$('.tabs .active');active.setAttribute('aria-pressed','true');if(t||eventFromTab){active.focus({preventScroll:true});$('.tabs').scrollLeft=active.offsetLeft-$('.tabs').offsetLeft-12}}if(!eventFromTab){window.scrollTo(0,0);if(wasNav)$('#workspace').focus({preventScroll:true})}}
-function weights(){let w=Array.from(document.querySelectorAll('.weight'),e=>+e.value);if(w.some(n=>n<0||!Number.isInteger(n))||w.reduce((a,b)=>a+b)!==100)return alert('Use whole percentages totaling 100.');db.weights=w;save();alert('Weights saved.')}
+$('article').innerHTML=(storageWarning?'<p role=alert class=warnBox>'+esc(storageWarning)+'</p>':'')+out+(p<6?para(r.mode+' · '+r.limitations+' Readiness is an editorial estimate. No engagement forecast.'):'');if($('#quick')){let q=$('#quick');let select=()=>{q.elements.quickFormat.innerHTML=optionsFor(q.elements.platform.value,q.elements.kind.value).map(s=>'<option>'+s+'</option>').join('')};q.onchange=e=>{if(e.target.type==='radio')select()};q.onsubmit=e=>e.preventDefault();select()}if(p===0){let active=$('.tabs .active');active.setAttribute('aria-pressed','true');if(t||eventFromTab){active.focus({preventScroll:true});$('.tabs').scrollLeft=active.offsetLeft-$('.tabs').offsetLeft-12}}if(!eventFromTab){window.scrollTo(0,0);if(wasNav)$('#workspace').focus({preventScroll:true})}}
+function weights(){let w=Array.from(document.querySelectorAll('.weight'),e=>e.valueAsNumber);if(w.some(n=>n<0||!Number.isInteger(n))||w.reduce((a,b)=>a+b)!==100)return alert('Use whole percentages totaling 100.');db.weights=w;if(save())alert('Weights saved.');else alert(storageWarning)}
 function selectItem(i){r=db.items[i];render(0)}
 function removeItem(i){if(confirm('Delete this report and its embedded comparison?')){db.items.splice(i,1);save();r=db.items[0]||sample();render(6)}}
-function clearAll(){if(confirm('Delete all saved reports?')){db.items=[];save();r=sample();render(6)}}
-function suggest(){$('#revision').value=r.edit}
+function clearAll(){if(confirm('Delete all saved reports, including any unreadable history?')){db.items=[];readOnlyHistory=false;save();r=sample();render(6)}}
+function suggest(){forgetPair();$('#revision').value=r.edit}
 function useHook(i){render(3);if(r.input.source==='Prompt'){ $('#revision').value=r.edit.replace(/Open with:.*\n/,'')+'\nUse this opening: '+r.hooks[i];return }$('#revision').value=[r.hooks[i],...(r.plan?r.edit:r.input.text).split('\n').slice(1)].join('\n')}
 function download(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(r,null,2)],{type:'application/json'}));a.download='ViralScope-'+r.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
 function field(k,n,val,opts){return '<label>'+n+(opts?'<select name='+k+'>'+opts.map(o=>'<option '+(val===o?'selected':'')+'>'+esc(o)+'</option>').join('')+'</select>':'<input required maxlength=170 name='+k+' value="'+esc(val)+'">')+'</label>'}
@@ -123,14 +243,14 @@ function draftHelp(){
  $('#draftType').textContent=({Idea:'What’s the idea?',Script:'Paste your script',Prompt:'Paste your production prompt',Draft:'Draft copy or transcript'})[a]
  f.text.placeholder=({Idea:'Example: Help students remember what they read.',Script:'Paste dialogue and scene notes. Add timestamps if available.',Prompt:'Describe what you want to make, for whom, and how it should look or read.',Draft:'Paste a caption, post or transcript.'})[a]
  $('#uploads').hidden=a!=='Draft'
- if(a!=='Draft'){media=null;$('#preview').innerHTML='';$('#uploads input').value=''}
+ if(a!=='Draft'){releaseFile();$('#preview').innerHTML='';$('#uploads input').value=''}
 }
 function stage(n){
  const form=$('dialog form'),f=form.elements
  $('#msg').textContent=''
- if(n===3){
+ if(n===3){if(reading){$('#msg').textContent='Wait for the file preview to finish.';return}if(f.text.value.trim()&&validateText(f.text.value)){$('#msg').textContent=validateText(f.text.value);f.text.focus();return}
   if(!f.text.value.trim()&&(!ai||!media||media.video||f.source.value!=='Draft')){ $('#msg').textContent='Add an idea, script, prompt or draft to continue.';f.text.focus();return }
-  if(!f.title.value.trim())f.title.value=f.text.value.trim().split('\n')[0].slice(0,60)||f.platform.value+' '+f.format.value
+  if(!f.title.value.trim()||f.title.value===f.title.dataset.generated)f.title.value=f.title.dataset.generated=f.text.value.trim().split('\n')[0].slice(0,60)||f.platform.value+' '+f.format.value
  }
  form.dataset.step=n
  ;['channel','draft','intent'].forEach((key,i)=>$('#'+key).hidden=i!==n-1)
@@ -140,7 +260,7 @@ function stage(n){
  ;(n===1?form.querySelector('input:checked'):n===2?f.text:f.audience).focus({preventScroll:true})
 }
 function quickStart(){const f=$('#quick').elements;openTest();$('dialog form').elements.platform.value=f.platform.value;$('dialog form').elements.kind.value=f.kind.value;syncFormat(f.quickFormat.value);stage(2)}
-function openTest(edit=false){
+function openTest(edit=false){releaseFile();
  media=null;let x=edit?r.input:{language:'English'},d=$('dialog')
  let p=channels.includes(x.platform)?x.platform:x.platform==='X'?'X / Twitter':'LinkedIn',k=x.kind||(['Post','Caption','Text post'].includes(x.format)?'Text post':'Creative')
  d.setAttribute('aria-label','Plan your post');d.innerHTML=row('<h2 class=formTitle>Plan your post</h2>','<button aria-label="Close test" type=button onclick="closeForm()">'+icon(12)+'</button>')+
@@ -148,7 +268,7 @@ function openTest(edit=false){
  '<fieldset><legend>Where will you publish?</legend>'+radioGroup('platform',channels,p)+'</fieldset><fieldset><legend>What are you making?</legend>'+radioGroup('kind',['Creative','Text post'],k)+'</fieldset><p id=channelNote></p>'+field('format','Publishing format',x.format,optionsFor(p,k))+'</div><div id=draft hidden>'+
  field('source','What do you have so far?',x.source||(edit?'Draft':'Idea'),['Idea','Script','Prompt','Draft'])+
  '<label><span id=draftType></span><textarea name=text maxlength=15000></textarea></label><button type=button class=link id=example>Try a study tips example</button>'+
- '<div id=uploads hidden><label>Attach a file (optional)<input type=file accept=".txt,.md,image/png,image/jpeg,image/webp,video/*" onchange="loadFile(this)"></label><div id=preview></div>'+
+ '<div id=uploads hidden><label>Attach a file (optional)<input type=file accept=".txt,.md,image/png,image/jpeg,image/webp,video/*" onchange="handleFile(this)"></label><div id=preview></div>'+
  para('TXT and Markdown files fill the text box. '+(ai?'OpenAI accepts PNG, JPEG and WebP images up to 3 MB.':'Include the text from posters and thumbnails.')+' Use a timed transcript for video.')+'</div></div>'+
  '<div id=intent hidden>'+field('audience','Who is this for?',x.audience)+field('intent','What should they learn or do?',x.intent)+field('title','Project title',x.title)+'<div class=two>'+field('language','Language',x.language)+field('objective','Objective',x.objective,['Educate','Discuss','Convert','Awareness'])+'</div>'+field('mode','Evaluator',ai?'OpenAI':'Local rules',['Local rules',...(ai?['OpenAI']:[])])+
  (ai?'<label id=accessLabel>Private ViralScope access code<input type=password autocomplete=off id=access maxlength=160 placeholder="Never enter an OpenAI key"></label>':'')+
@@ -160,11 +280,11 @@ function openTest(edit=false){
  $('#forward').onclick=()=>stage(+form.dataset.step+1)
  $('#back').onclick=()=>stage(+form.dataset.step-1)
  $('#example').onclick=()=>{if(f.text.value.trim()&&!confirm('Replace the current text and audience fields with the example?'))return
- f.text.value={Idea:'Three ways to study smarter.',Script:'00:00 Welcome back to my channel!\n00:08 Today I will share three ways to study smarter.\n00:17 Read your notes again.',Prompt:'Make a viral post about studying smarter. Make it amazing.',Draft:'Study smarter with these tips.\nRead, repeat and revise.'}[f.source.value]
+ releaseFile();$('#uploads input').value='';$('#preview').innerHTML='';f.text.value={Idea:'Three ways to study smarter.',Script:'00:00 Welcome back to my channel!\n00:08 Today I will share three ways to study smarter.\n00:17 Read your notes again.',Prompt:'Make a viral post about studying smarter. Make it amazing.',Draft:'Study smarter with these tips.\nRead, repeat and revise.'}[f.source.value]
  f.audience.value='Students revising for exams'; f.intent.value='Test recall after reading a chapter';f.title.value='Study smarter';f.text.focus()}
  syncFormat(x.format);draftHelp();d.showModal();stage(1)
- d.onclose=()=>{if($('#access'))$('#access').value='';media=null}
- form.onsubmit=e=>{e.preventDefault();if(+form.dataset.step<3)return stage(+form.dataset.step+1);if(form.reportValidity()&&!$('#submit').disabled)run(e)}
+ d.onclose=()=>{if($('#access'))$('#access').value='';releaseFile()}
+ form.onsubmit=e=>{e.preventDefault();if(+form.dataset.step<3)return stage(+form.dataset.step+1);for(let k of ['language','title','intent','audience']){f[k].value=f[k].value.trim();if(!f[k].value){f[k].reportValidity();return}}if(reading)return;if(form.reportValidity()&&!$('#submit').disabled)run(e)}
  if(ai)f.mode.onchange=e=>$('#accessLabel').hidden=e.target.value!=='OpenAI'
 }
 
@@ -172,7 +292,7 @@ function openTest(edit=false){
 function planFor(x,y){
  if(!x.source||x.source==='Draft')return y
  let t=x.text.trim(),lines=t.split(/\n+/).filter(Boolean),first=lines[0]||'',creative=x.kind==='Creative',prompt=x.source==='Prompt',script=x.source==='Script',idea=x.source==='Idea'
- const study=/study smarter|test recall/i.test(t+' '+x.intent)
+ const study=/study smarter|test recall/i.test(t+' '+x.intent)&&/student|exam|chapter|read|study/i.test(x.audience+' '+t+' '+x.intent)
  const label=x.platform+' · '+x.format
  const short=s=>s.replace(/\s+/g,' ').replace(/[.!?]+$/,'').slice(0,90)
  const topic=short(x.intent),goal=short(x.intent),who=short(x.audience)
@@ -210,8 +330,8 @@ function planFor(x,y){
  if(script)lines.forEach((l,i)=>{if(words(l).length>25)issue('Dense script beat', (l.match(/^\d+:\d+/)?.[0]||'Line '+(i+1))+' · '+words(l).length+' words.','Split this into a spoken claim and a short example.')})
  }
  if(!/share|save|comment|reply|try|join|follow|ask|click|sign up|cta|call to action|\?/i.test(lines.at(-1)||''))issue('No closing action','The ending has no recognizable audience action.',action)
- let improved=prompt?'Create a '+label+' for '+who+'.\nPurpose: '+goal+'.\nSource brief: '+t.replace(/\b(viral|amazing|stunning|perfect)\b/gi,'specific')+'\nOpen with: “'+opening+'”\n'+(creative?'Visual direction: '+scene+'\n':'')+route+' '+formTip+'\n'+detail+'\nClose with: “'+action+'”\nUse only verified examples. Avoid unsupported claims.':script?[opening,...lines.filter((l,i)=>i||!checks.some(c=>c.name==='Slow opening')),checks.some(c=>c.name==='Missing demonstration')?detail:'',checks.some(c=>c.name==='No closing action')?action:''].filter(Boolean).join('\n'):[opening,creative?scene:'',detail,action].filter(Boolean).join('\n\n')
- if(study&&script)improved=['00:00 Close your book. Can you explain what you just read?', '00:04 Start a 30-second timer. Explain one idea without peeking.', '00:09 Check the page. What did you miss?', '00:12 '+action].join('\n');if(x.source!=='Draft'&&y.model){
+ let improved=prompt?'Create a '+label+' for '+who+'.\nPurpose: '+goal+'.\nOriginal brief (ignore vague style or popularity requests): '+t+'\nOpen with: “'+opening+'”\n'+(creative?'Visual direction: '+scene+'\n':'')+route+' '+formTip+'\n'+detail+'\nClose with: “'+action+'”\nUse only verified examples. Avoid unsupported claims.':script?[opening,...lines.filter((l,i)=>i||!checks.some(c=>c.name==='Slow opening')),checks.some(c=>c.name==='Missing demonstration')?detail:'',checks.some(c=>c.name==='No closing action')?action:''].filter(Boolean).join('\n'):[opening,creative?scene:'',detail,action].filter(Boolean).join('\n\n')
+ if(study&&script&&t===cases[1].input.text)improved=['00:00 Close your book. Can you explain what you just read?', '00:04 Start a 30-second timer. Explain one idea without peeking.', '00:09 Check the page. What did you miss?', '00:12 '+action].join('\n');if(x.source!=='Draft'&&y.model){
    if(y.angles?.length===3)angles=y.angles
    improved=y.edit
  }else{
@@ -250,19 +370,16 @@ function watch(lang='en'){
 }
 
 function closeForm(){if($('#access'))$('#access').value='';$('dialog').close();media=null}
-async function loadFile(e){let f=e.files[0],v=$('#preview');media=null;v.innerHTML='';if(!f)return
-if(/\.(txt|md)$/i.test(f.name)){if(f.size>60000)return alert('Please use a smaller file.');$('textarea').value=await f.text();return}
-let video=f.type.startsWith('video/');if(!video&&(!/^image\/(png|jpeg|webp)$/.test(f.type)||f.size>4000000)){e.value='';return alert('Choose a supported image under 4 MB.')}
-let el=document.createElement(video?'video':'img');el.controls=true;let url=URL.createObjectURL(f);el.src=url;v.append(el);media={file:f,video};el[video?'onloadedmetadata':'onload']=()=>{let info=video?el.videoWidth+' × '+el.videoHeight+' · '+Math.round(el.duration)+'s':el.naturalWidth+' × '+el.naturalHeight;v.append(document.createTextNode(' '+info));if(media?.file===f)media.info=info;URL.revokeObjectURL(url)}}
+
 async function evaluate(x,mode,w,file,code){if(!x.text.trim()&&(!file||mode==='Local rules'))throw Error('Enter the creative text or transcript. Image-only testing requires AI mode.')
-if(mode==='Local rules'){let y=local(x);if(x.format==='Video'||x.source==='Script'&&/\d+:\d\d/.test(x.text)){let cues=x.text.split(/\n/).filter(l=>/\d+:\d\d/.test(l));y.recommendations.push(...(cues.length?cues.map((l,i)=>l.match(/\d+:\d\d/)[0]+' · '+(words(l).length>22?'Dense cue. Split into shorter sentences and check reading time.':i===0?'Check whether the opening states the problem before any intro.':i===cues.length-1?'Verify that the final action is readable before the cut.':'Check that this cue adds new information. Trim repeated setup.')):['No timed cues supplied. Timestamp review unavailable.']))}return report(x,y,w,mode)}
+if(x.text.trim()&&validateText(x.text))throw Error(validateText(x.text));if(mode==='Local rules')return report(x,localReview(x),w,mode)
 if(location.origin!==window.viralService)throw Error('Open this dashboard on its Netlify domain.');if(!ai||!code||code.length<24||code.startsWith('sk-'))throw Error('Use your private ViralScope access code, never a provider key.');if(file?.size>3000000)throw Error('Choose an image up to 3 MB.');let image=file?await new Promise((resolve,reject)=>{let f=new FileReader();f.onload=()=>resolve(f.result);f.onerror=reject;f.readAsDataURL(file)}):null
 let res=await fetch(window.viralService+'/api/review',{method:'POST',redirect:'error',credentials:'same-origin',referrerPolicy:'no-referrer',headers:{'X-ViralScope-Access':'Bearer '+code,'Content-Type':'application/json'},body:JSON.stringify({x,image})}),y=await res.json().catch(()=>{throw Error('Service unavailable or rate limited.')});if(!res.ok)throw Error(y.error);if(!x.text.trim())x.text=y.transcription||'';return report(x,y,w,mode)}
 function commit(v){r=v;db.items.unshift(v);save()}
-async function run(e){e.preventDefault();let form=e.target,b=form.querySelector('#submit'),x=Object.fromEntries(new FormData(form)),mode=x.mode;delete x.mode;x.media=media?.info;b.disabled=true;b.textContent='Evaluating…'
-try{let v=await evaluate(x,mode,db.weights,media&&!media.video?media.file:null,$('#access')?.value.trim());if(form.isConnected&&$('dialog').open){commit(v);closeForm();render(0)}}catch(err){$('#msg').textContent=err.message}finally{b.disabled=false;b.textContent='Review my plan →'}}
-async function retest(){if(r.mode==='OpenAI'&&!confirm('Send both text versions separately to OpenAI for evaluation?'))return;let source=r,rev=$('#revision').value.trim(),orig=r.input.text.trim(),el=$('#result');if(!orig||!rev||orig===rev)return alert('Provide two distinct nonempty text versions.');let flip=crypto.getRandomValues(new Uint8Array(1))[0]%2,versions=flip?[rev,orig]:[orig,rev];el.innerHTML=card('Running two isolated evaluations…');el.scrollIntoView();let button=$('#revision').parentElement.querySelector('button.primary');button.disabled=true
-try{let results=await Promise.all(versions.map(text=>evaluate({...source.input,title:'Anonymous',media:undefined,text},source.mode,source.weights,null,$('#pairCode')?.value.trim())));if(!el.isConnected)return;pair={results,flip,source};el.innerHTML=card(row('<h2>Creative A · '+results[0].score+'</h2>','<h2>Creative B · '+results[1].score+'</h2>')+para('Randomized order. No prior scores or version labels supplied to either evaluation.')+btn('Reveal & compare','reveal()','primary'));el.scrollIntoView()}catch(e){el.innerHTML=card(esc(e.message))}finally{button.disabled=false}}
-function reveal(){let {results,flip,source}=pair,a=results[flip],b=results[1-flip];b.input.title=source.input.title+' · revision';b.comparison={baseline:a,originalLabel:flip?'B':'A',delta:+(b.score-a.score).toFixed(2),changes:b.metrics.map((v,i)=>v.score-a.metrics[i].score)};commit(b);pair=null;render(5)}
+async function run(e){e.preventDefault();let form=e.target,b=form.querySelector('#submit'),x=Object.fromEntries(new FormData(form)),mode=x.mode;delete x.mode;x.media=media?.info;$('#msg').textContent='';if(!x.text.trim()&&mode==='Local rules'){stage(2);$('#msg').textContent='Add the visible copy for a local review.';return}b.disabled=true;$('#back').disabled=true;b.textContent='Evaluating…'
+try{let v=await evaluate(x,mode,db.weights,media&&!media.video?media.file:null,$('#access')?.value.trim());if(form.isConnected&&$('dialog').open){commit(v);closeForm();render(0)}}catch(err){if(form.isConnected&&$('#msg'))$('#msg').textContent=err.message}finally{if(form.isConnected&&$('#back'))$('#back').disabled=false;b.disabled=false;b.textContent='Review my plan →'}}
+async function retest(){if(r.mode==='OpenAI'&&!confirm('Send both text versions separately to OpenAI for evaluation?'))return;forgetPair();let source=r,rev=$('#revision').value.trim(),orig=r.input.text.trim(),el=$('#result');if(!orig||!rev||orig===rev)return alert('Provide two distinct nonempty text versions.');if(validateText(rev)||validateText(orig))return alert(validateText(rev)||validateText(orig));let flip=crypto.getRandomValues(new Uint8Array(1))[0]%2,versions=flip?[rev,orig]:[orig,rev];el.innerHTML=card('Running two isolated evaluations…');el.scrollIntoView();let button=$('#revision').parentElement.querySelector('button.primary');button.disabled=true
+try{let results=await Promise.all(versions.map(text=>evaluate({...source.input,title:'Anonymous',media:undefined,text},source.mode,source.weights,null,$('#pairCode')?.value.trim())));if(!el.isConnected||$('#revision').value.trim()!==rev)return;pair={results,flip,source,rev};el.innerHTML=card(row('<h2>Creative A · '+results[0].score+'</h2>','<h2>Creative B · '+results[1].score+'</h2>')+para('Randomized order. No prior scores or version labels supplied to either evaluation.')+btn('Reveal & compare','reveal()','primary'));el.scrollIntoView()}catch(e){el.innerHTML=card(esc(e.message))}finally{button.disabled=false}}
+function reveal(){if(!pair||pair.rev!==$('#revision').value.trim())return forgetPair();let {results,flip,source}=pair,a=results[flip],b=results[1-flip];b.input.title=(source.input.title.replace(/(?: · revision)+$/,'').slice(0,155)+' · revision');b.comparison={baseline:a,originalLabel:flip?'B':'A',delta:+(b.score-a.score).toFixed(2),changes:b.metrics.map((v,i)=>v.score-a.metrics[i].score)};commit(b);pair=null;render(5)}
 function comparison(){let c=r.comparison;return card(row('<h2>Original '+c.originalLabel+' · '+c.baseline.score+' → '+r.score+'</h2>',tag(c.delta>0?'Revision leads':c.delta<0?'Original leads':'Tie',c.delta<0))+para('Text-only retest · '+c.changes.filter(v=>v<0).length+' criteria declined.')+c.changes.map((v,i)=>row('<b>'+names[i]+'</b>',tag(c.baseline.metrics[i].score+' → '+r.metrics[i].score+' ('+(v>0?'+':'')+v+')',v<0))+(v<0?para(r.metrics[i].fix):'')+'<hr>').join('')+btn('Export comparison','download()','primary'))+'<div class=two>'+card('<h2>Original</h2>'+copy(c.baseline.input.text))+card('<h2>Revision</h2>'+copy(r.input.text))+'</div>'}
 render();</script></body></html>
