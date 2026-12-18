@@ -1,0 +1,7 @@
+[build]
+  publish = "backend/public"
+  functions = "backend/netlify/functions"
+  command = "node --check backend/netlify/functions/review.mjs"
+
+[build.processing]
+  skip_processing = true
