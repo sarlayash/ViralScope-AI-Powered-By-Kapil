@@ -1,0 +1,1 @@
+(()=>{const l=document.createElement('link');l.rel='manifest';l.href='./manifest.webmanifest';document.head.append(l);if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(()=>{})})()
