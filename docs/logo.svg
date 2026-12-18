@@ -1,4 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512" role="img" aria-label="ViralScope AI">
-<circle cx="50" cy="50" r="48" stroke="#64efc5" stroke-width="3" fill="#0b1b31"/>
-<path fill="#64efc5" d="M21 25h27v3q-8 0-5 7l12 30 11-29q3-8-7-8v-3h20v3q-6 0-9 8L53 80h-6L29 36q-3-8-8-8z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 92" width="500" height="460" role="img" aria-label="ViralScope AI">
+<defs>
+<linearGradient id="l" x2=".4" y2="1"><stop stop-color="#2545ff"/><stop offset=".5" stop-color="#5024dd"/><stop offset="1" stop-color="#c451fc"/></linearGradient>
+<linearGradient id="r" x2=".9" y2="-0.05" x1=".1" y1=".9"><stop stop-color="#4711d4"/><stop offset=".48" stop-color="#326fff"/><stop offset="1" stop-color="#22dfff"/></linearGradient>
+</defs>
+<path fill="url(#l)" d="M4 14Q0 6 9 6H28Q35 6 38 12L62 59 51 84Q48 90 44 83Z"/>
+<path fill="url(#r)" d="M46 86Q52 86 45 71L41 63 68 10Q71 4 78 4H93Q102 4 97 13L59 83Q54 91 46 86Z"/>
+<path fill="#fff" opacity=".32" d="M6 8H28Q34 8 37 14L49 38 33 17Q30 13 24 13Z"/>
+<path fill="#fff" opacity=".25" d="M95 6L54 81 70 43Z"/>
 </svg>
