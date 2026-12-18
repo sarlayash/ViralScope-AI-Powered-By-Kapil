@@ -1,1 +1,1 @@
-(()=>{const l=document.createElement('link');l.rel='manifest';l.href='./manifest.webmanifest';document.head.append(l);if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(()=>{})})()
+(()=>{const l=document.createElement('link');l.rel='manifest';l.href='./manifest.webmanifest';document.head.append(l);const c=document.createElement('link');c.rel='stylesheet';c.href='./cinematic.css';document.head.append(c);if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(()=>{})})()
